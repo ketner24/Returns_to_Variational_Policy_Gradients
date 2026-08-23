@@ -1,0 +1,894 @@
+<title>From Returns to Variational Policy Gradients</title>
+<style>
+  :root{
+    --bg:#faf9f6; --panel:#ffffff; --ink:#16181d; --muted:#5c6270; --line:#e2e0da;
+    --blue:#2563eb; --amber:#c2620a; --green:#0f7a5a; --purple:#7135c9; --red:#c4362f;
+    --blue-w:#e8efff; --amber-w:#fdf0e0; --green-w:#e3f5ef; --purple-w:#f0e9fd;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+    --bg:#101318; --panel:#171b22; --ink:#e9ecf2; --muted:#9aa3b2; --line:#2a3038;
+    --blue:#7aa2ff; --amber:#f0a75a; --green:#54d1a6; --purple:#b48cff; --red:#ff7d73;
+    --blue-w:#1b2440; --amber-w:#3a2a17; --green-w:#12332a; --purple-w:#2a2040;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#101318; --panel:#171b22; --ink:#e9ecf2; --muted:#9aa3b2; --line:#2a3038;
+    --blue:#7aa2ff; --amber:#f0a75a; --green:#54d1a6; --purple:#b48cff; --red:#ff7d73;
+    --blue-w:#1b2440; --amber-w:#3a2a17; --green-w:#12332a; --purple-w:#2a2040;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;height:100%}
+  body{
+    background:var(--bg); color:var(--ink);
+    font:16px/1.55 var(--serif); -webkit-font-smoothing:antialiased;
+  }
+
+  /* ---------- chrome ---------- */
+  header{
+    position:fixed; top:0; left:0; right:0; height:52px; z-index:50;
+    display:flex; align-items:center; gap:14px; padding:0 20px;
+    background:color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter:blur(8px); border-bottom:1px solid var(--line);
+  }
+  .brand{font:600 14px/1 var(--mono); letter-spacing:.02em}
+  .brand span{color:var(--muted); font-weight:400}
+  .dots{display:flex; gap:7px; margin-left:auto}
+  .dot{width:11px;height:11px;border-radius:50%;border:1.5px solid var(--line);
+       background:transparent;cursor:pointer;padding:0;transition:.18s}
+  .dot:hover{border-color:var(--blue)}
+  .dot.on{background:var(--blue);border-color:var(--blue);transform:scale(1.18)}
+  .btn{font:500 12px/1 var(--mono);padding:7px 11px;border:1px solid var(--line);
+       border-radius:7px;background:var(--panel);color:var(--ink);cursor:pointer}
+  .btn:hover{border-color:var(--blue);color:var(--blue)}
+
+  .btn:focus-visible,.dot:focus-visible,input[type=range]:focus-visible,.rung:focus-visible{
+    outline:2px solid var(--blue); outline-offset:2px;
+  }
+  @media (prefers-reduced-motion: reduce){
+    section{animation:none}
+    *{transition-duration:.01ms !important}
+  }
+  main{max-width:1180px;margin:0 auto;padding:82px 22px 120px}
+  section{display:none; animation:in .32s ease}
+  section.on{display:block}
+  @keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+  .kicker{font:600 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+          color:var(--muted);margin-bottom:10px}
+  h1{font:600 34px/1.2 var(--serif);margin:0 0 6px}
+  .sub{color:var(--muted);font-size:17px;margin:0 0 26px;max-width:66ch}
+
+  .grid{display:grid;gap:20px}
+  .g2{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
+  .g2b{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}
+  @media(max-width:900px){.g2,.g2b{grid-template-columns:1fr}}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+  .card h3{font:600 13px/1 var(--mono);letter-spacing:.05em;text-transform:uppercase;
+           color:var(--muted);margin:0 0 14px}
+
+  .eq{font-family:var(--mono);font-size:14.5px;line-height:1.75;white-space:pre;
+      overflow-x:auto;background:var(--bg);border:1px solid var(--line);
+      border-radius:9px;padding:14px 16px;margin:12px 0}
+  .eq.hero{font-size:17px;background:var(--blue-w);border-color:var(--blue);color:var(--ink)}
+  .eq.done{background:var(--green-w);border-color:var(--green)}
+  b.hl{color:var(--blue)} b.h2{color:var(--amber)} b.h3{color:var(--green)} b.h4{color:var(--purple)}
+  s.gone{color:var(--muted);text-decoration-color:var(--red);text-decoration-thickness:2px}
+
+  p{margin:10px 0}
+  ul{margin:10px 0;padding-left:20px} li{margin:6px 0}
+  .note{border-left:3px solid var(--amber);background:var(--amber-w);
+        padding:11px 14px;border-radius:0 8px 8px 0;margin:14px 0;font-size:15px}
+  .say{border-left:3px solid var(--purple);background:var(--purple-w);
+       padding:11px 14px;border-radius:0 8px 8px 0;margin:14px 0;font-size:15px;font-style:italic}
+  code{font-family:var(--mono);font-size:.9em;background:var(--bg);
+       border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+
+  .ctl{display:flex;align-items:center;gap:11px;margin:9px 0;font-family:var(--mono);font-size:13px}
+  .ctl label{min-width:96px;color:var(--muted)}
+  .ctl input[type=range]{flex:1;accent-color:var(--blue);min-width:90px}
+  .val{min-width:66px;text-align:right;font-weight:600;color:var(--blue)}
+
+  canvas{width:100%;height:auto;display:block;border-radius:9px}
+
+  .readout{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:9px;margin-top:12px}
+  .stat{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+  .stat .k{font:500 10px/1.3 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+  .stat .v{font:600 19px/1.25 var(--mono);margin-top:3px}
+
+  table{width:100%;border-collapse:collapse;font-size:14.5px;margin:12px 0}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font:600 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+
+  .ladder{display:flex;flex-direction:column;gap:9px;margin:14px 0}
+  .rung{border:1px solid var(--line);border-radius:9px;padding:11px 14px;cursor:pointer;
+        background:var(--panel);transition:.16s}
+  .rung:hover{border-color:var(--blue)}
+  .rung.on{border-color:var(--blue);background:var(--blue-w)}
+  .rung .t{font:600 14px/1 var(--mono);margin-bottom:5px}
+  .rung .d{font-size:14px;color:var(--muted)}
+  .rung.on .d{color:var(--ink)}
+
+  .steps{display:flex;gap:8px;margin:14px 0;flex-wrap:wrap}
+  .line{opacity:.16;transition:opacity .3s}
+  .line.on{opacity:1}
+
+  footer{position:fixed;bottom:0;left:0;right:0;height:44px;display:flex;align-items:center;
+         gap:14px;padding:0 20px;background:color-mix(in srgb,var(--bg) 88%,transparent);
+         backdrop-filter:blur(8px);border-top:1px solid var(--line);
+         font:12px/1 var(--mono);color:var(--muted);z-index:50}
+  footer .t{color:var(--ink);font-weight:600}
+  footer .nav{margin-left:auto;display:flex;gap:8px}
+</style>
+<header>
+  <div class="brand">CS 4323 <span>· Module 8 · Bayesian RL</span></div>
+  <div class="dots" id="dots"></div>
+  <button class="btn" id="theme">◐ theme</button>
+</header>
+
+<main>
+
+<!-- ============ 1 ============ -->
+<section id="s0">
+  <div class="kicker">Slide 1 · the foundation</div>
+  <h1>Variational inference for posterior approximation</h1>
+  <p class="sub">The posterior is intractable, so we stop chasing it and instead find the closest
+  member of a family we <em>can</em> handle. Every objective in this lesson has the shape produced here.</p>
+
+  <div class="grid g2">
+    <div class="card">
+      <h3>The problem, and the escape</h3>
+      <div class="eq">p(&theta;|D) = p(D|&theta;) p(&theta;) / <b class="h2">p(D)</b>
+
+<b class="h2">p(D)</b> = &int; p(D|&theta;)p(&theta;) d&theta;   &larr; integral over every
+                            setting of every weight.
+                            <b class="h2">Intractable.</b></div>
+      <p>So pick a tractable family &mdash; say a Gaussian per weight,
+      <code>q_&phi;(&theta;) = N(&mu;, &sigma;&sup2;)</code> &mdash; and tune &phi; until q is as close
+      as possible to the posterior in KL divergence:</p>
+      <div class="eq hero">argmin<sub>&phi;</sub> KL[ q<sub>&phi;</sub>(&theta;) &Vert; p(&theta;|D) ]
+
+  = argmin<sub>&phi;</sub> <b class="hl">E<sub>q</sub>[ &minus;log p(D|&theta;) ]</b> + <b class="h3">KL[ q<sub>&phi;</sub>(&theta;) &Vert; p(&theta;) ]</b>
+                 <b class="hl">fit the data</b>          <b class="h3">stay near the prior</b></div>
+      <div class="note"><b>Why it works:</b> the intractable <code>p(D)</code> is a
+      <b>constant with respect to &phi;</b>, so it drops out of the argmin. We never compute it.
+      This same cancellation happens again on slide&nbsp;7.</div>
+      <div class="say">&ldquo;Two terms: fit the data, and don't collapse. Every objective today has
+      that shape &mdash; only <b>what plays the role of the log-likelihood</b> ever changes.&rdquo;</div>
+    </div>
+
+    <div class="card">
+      <h3>Fit a Gaussian q to a two-mode posterior</h3>
+      <canvas id="c1" width="640" height="330"></canvas>
+      <div class="ctl"><label>&mu; of q</label><input type="range" id="s1mu" min="-3.5" max="3.5" step="0.05" value="2.6"><span class="val" id="v1mu">2.60</span></div>
+      <div class="ctl"><label>&sigma; of q</label><input type="range" id="s1sd" min="0.25" max="2.5" step="0.02" value="1.60"><span class="val" id="v1sd">1.60</span></div>
+      <div class="readout">
+        <div class="stat"><div class="k">KL[q &Vert; p]</div><div class="v" id="v1kl">&mdash;</div></div>
+        <div class="stat"><div class="k">status</div><div class="v" id="v1st" style="font-size:14px">&mdash;</div></div>
+      </div>
+      <div class="steps"><button class="btn" id="b1opt">▶ minimize KL</button><button class="btn" id="b1rst">reset</button></div>
+      <div class="note"><b>Watch what it converges to:</b> a single Gaussian cannot cover both modes,
+      so minimizing <code>KL[q&Vert;p]</code> makes it <b>mode-seeking</b> &mdash; it picks one bump and
+      ignores the other. That limitation is exactly why Module 6 reaches for deep ensembles and
+      mixtures.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 2 ============ -->
+<section id="s1">
+  <div class="kicker">Slide 2 · question 1</div>
+  <h1>What is the return?</h1>
+  <p class="sub">The discounted sum of rewards along <em>one whole trajectory</em>. Not a single step &mdash; the total.</p>
+
+  <div class="grid g2b">
+    <div class="card">
+      <h3>Definition</h3>
+      <div class="eq">&tau; = [ (r<sub>0</sub>,s<sub>0</sub>,a<sub>0</sub>), (r<sub>1</sub>,s<sub>1</sub>,a<sub>1</sub>), &hellip; , (r<sub>T-1</sub>,s<sub>T-1</sub>,a<sub>T-1</sub>) ]</div>
+      <div class="eq hero">R(&tau;) = &Sigma;<sub>t</sub> <b class="h2">&gamma;<sup>t</sup></b> &middot; r<sub>t+1</sub>(s<sub>t</sub>, a<sub>t</sub>)</div>
+      <ul>
+        <li><b>Reward</b> = one step. <b>Return</b> = the whole trajectory. The commonest slip.</li>
+        <li><b class="h2">&gamma; &isin; [0,1]</b> is the <b>discount factor</b>. &gamma;=0 &rarr; myopic;
+            &gamma;&rarr;1 &rarr; far-sighted. It keeps the sum <b>finite</b> and says <b>sooner is better</b>.</li>
+        <li>R(&tau;) is a <b>random variable</b> &mdash; the policy samples, and the environment is
+            stochastic. Hence every RL objective is an <b>expectation</b> of R.</li>
+      </ul>
+      <div class="eq">J(&pi;) = E<sub>&tau; ~ &pi;</sub>[ R(&tau;) ]   &larr; the goal of RL: maximize this</div>
+      <div class="note"><b>Reward-to-go.</b> Hover a bar to the right: the highlighted suffix is
+      <code>Q&#770;(a<sub>t</sub>,s<sub>t</sub>) = &Sigma;<sub>t'&ge;t</sub> &gamma;<sup>t'&minus;t</sup> r</code>,
+      the one-sample Q-value estimate that shows up on slide&nbsp;6.</div>
+    </div>
+
+    <div class="card">
+      <h3>CartPole: reward = +1 per surviving step</h3>
+      <canvas id="c2" width="660" height="280"></canvas>
+      <div class="ctl"><label>&gamma;</label><input type="range" id="s2g" min="0" max="1" step="0.005" value="0.99"><span class="val" id="v2g">0.990</span></div>
+      <div class="ctl"><label>episode T</label><input type="range" id="s2T" min="5" max="120" step="1" value="40"><span class="val" id="v2T">40</span></div>
+      <div class="readout">
+        <div class="stat"><div class="k">R(&tau;)</div><div class="v" id="v2R">&mdash;</div></div>
+        <div class="stat"><div class="k">undiscounted</div><div class="v" id="v2U">&mdash;</div></div>
+        <div class="stat"><div class="k">&gamma;<sup>t</sup> at t = T&minus;1</div><div class="v" id="v2L">&mdash;</div></div>
+        <div class="stat"><div class="k">Q&#770; at hovered t</div><div class="v" id="v2Q">&mdash;</div></div>
+      </div>
+      <div class="note">Push &gamma; to 1: every step counts equally and <code>R = T</code>. Pull it to
+      0.9: rewards past ~50 steps are worth almost nothing, and the agent stops caring about the
+      long run.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 3 ============ -->
+<section id="s2">
+  <div class="kicker">Slide 3 · question 2</div>
+  <h1>What is a policy?</h1>
+  <p class="sub">A probability distribution over actions, given a state. It is the agent's decision
+  rule &mdash; and the thing RL is actually trying to learn.</p>
+
+  <div class="grid g2b">
+    <div class="card">
+      <h3>Definition</h3>
+      <div class="eq hero">&pi;(a | s)        &mdash; distribution over actions given a state
+&pi;(a | s, <b class="h4">&theta;</b>)     &mdash; when a network with weights <b class="h4">&theta;</b> produces it</div>
+      <ul>
+        <li><b>Stochastic</b> policy: a genuine distribution. <b>The randomness <em>is</em> the
+            exploration.</b></li>
+        <li><b>Deterministic</b> policy: all mass on one action, e.g. greedy
+            <code>&pi;(s) = argmax<sub>a</sub> Q(a,s)</code>.</li>
+        <li>In deep RL: state in &rarr; <b>softmax</b> out &rarr; a probability vector over actions.
+            That is literally <code>Policy.forward</code> in the lab.</li>
+      </ul>
+      <div class="eq">class Policy(nn.Module):
+    fc1 = Linear(4, 32)     # CartPole state: x, x&#775;, &theta;, &theta;&#775;
+    fc2 = Linear(32, 2)     # actions: left, right
+    forward(x) &rarr; <b class="hl">softmax</b>(fc2(relu(fc1(x))))   # = &pi;(a|s,&theta;)</div>
+      <div class="say">&ldquo;Change the policy and you change which trajectories you even see.
+      <b>Your model changes your own data distribution.</b> That's what makes RL harder than
+      supervised learning.&rdquo;</div>
+    </div>
+
+    <div class="card">
+      <h3>Drive the state, watch &pi;(a|s)</h3>
+      <canvas id="c3" width="660" height="250"></canvas>
+      <div class="ctl"><label>pole angle</label><input type="range" id="s3a" min="-0.4" max="0.4" step="0.005" value="0.12"><span class="val" id="v3a">0.120</span></div>
+      <div class="ctl"><label>angular vel</label><input type="range" id="s3w" min="-1.5" max="1.5" step="0.02" value="0.30"><span class="val" id="v3w">0.30</span></div>
+      <div class="ctl"><label>cart pos</label><input type="range" id="s3x" min="-2" max="2" step="0.02" value="0.00"><span class="val" id="v3x">0.00</span></div>
+      <div class="readout">
+        <div class="stat"><div class="k">&pi;(left | s)</div><div class="v" id="v3l">&mdash;</div></div>
+        <div class="stat"><div class="k">&pi;(right | s)</div><div class="v" id="v3r">&mdash;</div></div>
+        <div class="stat"><div class="k">entropy of &pi;</div><div class="v" id="v3h">&mdash;</div></div>
+      </div>
+      <div class="note">A <b>trained</b> policy leans toward the action that rights the pole, but keeps
+      <em>some</em> mass on the other. When entropy collapses to 0 the policy has gone deterministic
+      &mdash; that is <b>REINFORCE's failure mode</b>, and the reason for slide&nbsp;7.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 4 ============ -->
+<section id="s3">
+  <div class="kicker">Slide 4 · question 3</div>
+  <h1>What is a Q-value?</h1>
+  <p class="sub">The expected return given an initial <em>action&ndash;state pair</em>. V scores states;
+  Q scores actions &mdash; which is why Q hands you a policy directly.</p>
+
+  <div class="grid g2b">
+    <div class="card">
+      <h3>V versus Q</h3>
+      <div class="eq">V<sub>&pi;</sub>(s)    = E<sub>&tau;~&pi;</sub>[ R(&tau;) | s<sub>0</sub>=s ]              &larr; value of a <b class="h2">STATE</b>
+
+<b class="hl">Q<sub>&pi;</sub>(a,s)</b>  = E<sub>&tau;~&pi;</sub>[ R(&tau;) | s<sub>0</sub>=s, <b class="hl">a<sub>0</sub>=a</b> ]      &larr; value of an <b class="hl">ACTION&ndash;STATE pair</b></div>
+      <div class="eq">V<sub>&pi;</sub>(s) = E<sub>a~&pi;</sub>[ Q<sub>&pi;</sub>(a,s) ]        &larr; V is Q averaged over the policy
+A(a,s)  = Q<sub>&pi;</sub>(a,s) &minus; V<sub>&pi;</sub>(s)    &larr; the <b class="h4">advantage</b> (actor&ndash;critic)</div>
+      <p><b>Two standard ways to turn Q into a policy:</b></p>
+      <table>
+        <tr><th>method</th><th>rule</th><th>character</th></tr>
+        <tr><td><b>greedy</b></td><td><code>argmax<sub>a</sub> Q(a,s)</code></td><td>pure <b>exploitation</b>; used for <b>on-policy</b> targets</td></tr>
+        <tr><td><b>&epsilon;-greedy</b></td><td>argmax w.p. <code>1&minus;&epsilon;</code>, uniform w.p. <code>&epsilon;</code></td><td>forces <b>exploration</b>; used for <b>off-policy</b> targets</td></tr>
+      </table>
+      <div class="note"><b>The sore point:</b> &epsilon; must be <b>decayed on a schedule</b> &mdash; explore
+      early, exploit late &mdash; and the notes flag that finding a good schedule is genuinely hard.
+      <b>Hold that complaint.</b> Slide 7 makes it go away.</div>
+    </div>
+
+    <div class="card">
+      <h3>Q-values &rarr; action probabilities</h3>
+      <canvas id="c4" width="660" height="260"></canvas>
+      <div class="ctl"><label>&epsilon;</label><input type="range" id="s4e" min="0" max="1" step="0.01" value="0.20"><span class="val" id="v4e">0.20</span></div>
+      <div class="ctl"><label>Q(a&#8321;,s)</label><input type="range" id="s4q1" min="0" max="10" step="0.1" value="7.5"><span class="val" id="v4q1">7.5</span></div>
+      <div class="ctl"><label>Q(a&#8322;,s)</label><input type="range" id="s4q2" min="0" max="10" step="0.1" value="6.2"><span class="val" id="v4q2">6.2</span></div>
+      <div class="ctl"><label>Q(a&#8323;,s)</label><input type="range" id="s4q3" min="0" max="10" step="0.1" value="2.1"><span class="val" id="v4q3">2.1</span></div>
+      <div class="readout">
+        <div class="stat"><div class="k">V(s) under &epsilon;-greedy</div><div class="v" id="v4v">&mdash;</div></div>
+        <div class="stat"><div class="k">policy entropy</div><div class="v" id="v4h">&mdash;</div></div>
+      </div>
+      <div class="note">Set &epsilon;&nbsp;=&nbsp;0 and the bars collapse onto one action &mdash; greedy.
+      Notice how <b>little the ranking has to change</b> for greedy to flip its entire behaviour: that
+      brittleness is why an estimate that is wrongly high can trap the agent forever.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 5 ============ -->
+<section id="s4">
+  <div class="kicker">Slide 5 · question 4</div>
+  <h1>How does Q-learning link with MLE and MAP?</h1>
+  <p class="sub">Q-learning's mean squared error was a Gaussian negative log-likelihood all along.
+  Once you see that, MLE &rarr; MAP &rarr; VI is one ladder with one knob.</p>
+
+  <div class="grid g2b">
+    <div class="card">
+      <h3>The two-line proof</h3>
+      <div class="eq">L(&theta;) = (1/T) &Sigma;<sub>t</sub> | Q<sub>target</sub>(a<sub>t</sub>,s<sub>t</sub>) &minus; Q(a<sub>t</sub>,s<sub>t</sub>,&theta;) |&sup2;    &larr; looks like engineering&hellip;</div>
+      <p>Interpret the network output as the <b>mean of a Gaussian</b> prediction of the target, with a
+      <b>fixed, non-learnable</b> variance &sigma;&sup2;<sub>Q</sub>:</p>
+      <div class="eq">p(Q<sub>target</sub> | s,a,&theta;) = N( Q<sub>target</sub> ; <b class="hl">Q(a,s,&theta;)</b>, <b class="h2">&sigma;&sup2;<sub>Q</sub></b> )
+
+&minus;log p(&middot;) = <b class="h3">(1/2&sigma;&sup2;<sub>Q</sub>)|Q<sub>target</sub> &minus; Q(a,s,&theta;)|&sup2;</b> + <s class="gone">&frac12;log(2&pi;&sigma;&sup2;<sub>Q</sub>)</s>
+              <b class="h3">depends on &theta;</b>                   <s class="gone">constant</s></div>
+      <div class="eq done">Drop the constant, drop the positive factor 1/2&sigma;&sup2;<sub>Q</sub>:
+<b class="h3">what's left IS the mean squared error.</b>
+
+&rArr; minimizing the Q-learning loss = <b class="h3">MLE</b>.</div>
+      <div class="note"><b>Caveats worth saying out loud:</b> &sigma;&sup2;<sub>Q</sub> is <em>assumed
+      fixed</em> &mdash; learn it and a <code>log&sigma;&sup2;</code> term appears and MSE &ne; MLE.
+      And the &ldquo;labels&rdquo; Q<sub>target</sub> come from the model itself, so this is a
+      <b>moving-target</b> MLE.</div>
+    </div>
+
+    <div class="card">
+      <h3>Click a rung</h3>
+      <div class="ladder">
+        <div class="rung on" data-r="0">
+          <div class="t">1 &nbsp;MLE &nbsp;&mdash;&nbsp; a point estimate</div>
+          <div class="d">Just the data term. The plain MSE loss.</div>
+        </div>
+        <div class="rung" data-r="1">
+          <div class="t">2 &nbsp;MAP &nbsp;&mdash;&nbsp; a point estimate + a prior</div>
+          <div class="d">Add <code>&minus;log p(&theta;)</code>. Gaussian prior &rarr; <b>L2 / weight decay</b>; Laplace prior &rarr; <b>L1</b>.</div>
+        </div>
+        <div class="rung" data-r="2">
+          <div class="t">3 &nbsp;VI &nbsp;&mdash;&nbsp; a whole distribution over &theta;</div>
+          <div class="d">Replace the point with <code>q<sub>&phi;</sub>(&theta;)</code>; average the loss over sampled weights; add a KL.</div>
+        </div>
+      </div>
+      <div class="eq hero" id="ladeq"></div>
+      <div id="ladnote"></div>
+      <canvas id="c5" width="660" height="230"></canvas>
+      <div class="ctl"><label>Q(a,s,&theta;)</label><input type="range" id="s5p" min="-1" max="9" step="0.05" value="2.4"><span class="val" id="v5p">2.40</span></div>
+      <div class="ctl"><label>&sigma;<sub>Q</sub></label><input type="range" id="s5s" min="0.3" max="3" step="0.02" value="1.00"><span class="val" id="v5s">1.00</span></div>
+      <div class="readout">
+        <div class="stat"><div class="k">squared error</div><div class="v" id="v5e">&mdash;</div></div>
+        <div class="stat"><div class="k">&minus;log p (NLL)</div><div class="v" id="v5n">&mdash;</div></div>
+      </div>
+      <div class="note">Slide the prediction: <b>the NLL curve and the squared-error curve have their
+      minimum at the same &theta;</b> &mdash; they differ only by a scale and an offset. That <em>is</em>
+      the proof, drawn.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 6 ============ -->
+<section id="s5">
+  <div class="kicker">Slide 6 · the derivation</div>
+  <h1>Policy gradients: everything we don't know differentiates to zero</h1>
+  <p class="sub">Ascend <code>&nabla;<sub>&theta;</sub>J</code> directly. The obstacle is the unknown
+  environment inside <code>p<sub>&theta;</sub>(&tau;)</code>; the log-derivative trick removes it.</p>
+
+  <div class="grid g2">
+    <div class="card">
+      <h3>Reveal one line at a time</h3>
+      <div class="steps">
+        <button class="btn" id="b6n">▶ next line</button>
+        <button class="btn" id="b6a">reveal all</button>
+        <button class="btn" id="b6r">reset</button>
+      </div>
+      <div class="eq" id="deriv"><span class="line on" data-i="0">J(&theta;) = E<sub>p&theta;(&tau;)</sub>[R(&tau;)] = &Sigma;<sub>&tau;</sub> p<sub>&theta;</sub>(&tau;) R(&tau;)
+</span><span class="line" data-i="1">
+<b class="h2">log-derivative trick:</b>  &nabla;<sub>&theta;</sub> p<sub>&theta;</sub>(&tau;) = p<sub>&theta;</sub>(&tau;) &nabla;<sub>&theta;</sub> log p<sub>&theta;</sub>(&tau;)
+</span><span class="line" data-i="2">
+&nabla;<sub>&theta;</sub>J = &Sigma;<sub>&tau;</sub> R(&tau;) &nabla;<sub>&theta;</sub> p<sub>&theta;</sub>(&tau;)                    <i>R has no &theta;</i>
+     = &Sigma;<sub>&tau;</sub> R(&tau;) p<sub>&theta;</sub>(&tau;) &nabla;<sub>&theta;</sub> log p<sub>&theta;</sub>(&tau;)       <i>the trick</i>
+     = <b class="hl">E<sub>p&theta;(&tau;)</sub>[ R(&tau;) &nabla;<sub>&theta;</sub> log p<sub>&theta;</sub>(&tau;) ]</b>       <i>&larr; now estimable by sampling</i>
+</span><span class="line" data-i="3">
+p<sub>&theta;</sub>(&tau;) = <s class="gone">p(s<sub>0</sub>)</s> &middot; &Pi;<sub>t</sub> <s class="gone">p(s<sub>t+1</sub>|s<sub>t</sub>,a<sub>t</sub>)</s> &middot; <b class="h3">&pi;(a<sub>t</sub>|s<sub>t</sub>,&theta;)</b>
+        <s class="gone">initial</s>      <s class="gone">ENVIRONMENT</s>       <b class="h3">OUR POLICY</b>
+</span><span class="line" data-i="4">
+take log &rarr; sum;  take &nabla;<sub>&theta;</sub> &rarr; <b class="h2">every term without &theta; is ZERO</b>
+
+&nabla;<sub>&theta;</sub>J = E[ R(&tau;) &Sigma;<sub>t</sub> &nabla;<sub>&theta;</sub> log &pi;(a<sub>t</sub>|s<sub>t</sub>,&theta;) ]   <b class="h2">&larr; model-free</b>
+</span><span class="line" data-i="5">
+split R(&tau;) around t.  The <b class="h2">past</b> half vanishes because
+  (i) an action only affects the <b>future</b>, and
+  (ii) E[&Sigma;<sub>t</sub> &nabla;log &pi;] = &nabla;<sub>&theta;</sub>E[1] = &nabla;<sub>&theta;</sub>1 = <b class="h2">0</b>
+</span><span class="line" data-i="6">
+</span></div>
+      <div class="eq hero line" data-i="6" id="pgfinal">&nabla;<sub>&theta;</sub>J(&theta;) = E[ &Sigma;<sub>t</sub> &nabla;<sub>&theta;</sub> log &pi;(a<sub>t</sub>|s<sub>t</sub>,&theta;) &middot; <b class="h4">Q&#770;(a<sub>t</sub>,s<sub>t</sub>)</b> ]
+
+           <b class="h4">Q&#770; = &Sigma;<sub>t'&ge;t</sub> &gamma;<sup>t'&minus;t</sup> r</b>  = reward-to-go
+              = a <b>one-sample estimate of the Q-value</b></div>
+      <div class="say">&ldquo;In plain English: <b>the more return that follows an action, the more you
+      push that action's probability up.</b> That's REINFORCE &mdash; the whole algorithm.&rdquo;</div>
+    </div>
+
+    <div class="card">
+      <h3>REINFORCE's disease</h3>
+      <canvas id="c6" width="640" height="300"></canvas>
+      <div class="ctl"><label>updates</label><input type="range" id="s6t" min="0" max="60" step="1" value="0"><span class="val" id="v6t">0</span></div>
+      <div class="readout">
+        <div class="stat"><div class="k">&pi;(best action)</div><div class="v" id="v6p">&mdash;</div></div>
+        <div class="stat"><div class="k">policy entropy</div><div class="v" id="v6h">&mdash;</div></div>
+      </div>
+      <div class="note"><b>Drag the slider.</b> REINFORCE dumps nearly all its probability mass onto
+      whichever action <em>looked</em> best in the sampled trajectories. Entropy &rarr; 0, exploration
+      dies, and if the early samples were unlucky it locks in <b>permanently</b>.</div>
+      <p><b>Same disease &epsilon;-greedy was patching on slide 4. Same cure: go Bayesian.</b></p>
+      <div class="eq">actor&ndash;critic variant (variance reduction):
+
+&nabla;<sub>&theta;</sub>J = E[ &Sigma;<sub>t</sub> &nabla;<sub>&theta;</sub> log &pi;(a<sub>t</sub>|s<sub>t</sub>,&theta;)(<b class="hl">Q(a<sub>t</sub>,s<sub>t</sub>) &minus; V(s<sub>t</sub>)</b>) ]
+                                    <b class="hl">the advantage A(a,s)</b>
+
+Legal because E[&Sigma;&nabla;log &pi;] = 0, so any baseline leaves
+the gradient <b>unbiased</b> while cutting its <b>variance</b>.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 7 ============ -->
+<section id="s6">
+  <div class="kicker">Slide 7 · question 5 · the payoff</div>
+  <h1>Variational policy gradient methods</h1>
+  <p class="sub">Learn a <em>distribution</em> over &theta; that makes high-return &theta;s likely
+  <b>while keeping density spread out</b>, so the policy cannot collapse onto one action.</p>
+
+  <div class="grid g2">
+    <div class="card">
+      <h3>Setup &rarr; objective</h3>
+      <p><b>Problem:</b> there is no likelihood here &mdash; no labels, just a return. So
+      <b>manufacture</b> a density that scores &theta; by expected return, using the softmax trick:</p>
+      <div class="eq">g(&theta;) = e<sup>J(&theta;)/<b class="h2">&alpha;</b></sup> / <b class="h4">Z<sub>g</sub></b>
+
+exponentiate &rarr; <b>positive</b> (a density must be) and <b>monotone</b> in J
+<b class="h2">&alpha;</b> = temperature. large &alpha; &rarr; flat, exploring.  &alpha;&rarr;0 &rarr; peaked, greedy.</div>
+      <p>Add the spread pressure explicitly with a <b>high-variance prior</b> &mdash;
+      <code>N(0, &sigma;&sup2;<sub>prior</sub>I)</code>, or the maximum-entropy
+      <code>U(&#8477;<sup>K</sup>)</code>. Want &theta;s likely under <b>both</b>:</p>
+      <div class="eq">target &prop; g(&theta;)p(&theta;) = e<sup>J(&theta;)/&alpha;</sup> p(&theta;) / (<b class="h4">Z<sub>g</sub> Z<sub>gp</sub></b>)   &larr; <b class="h4">intractable</b></div>
+      <div class="eq">argmin<sub>&phi;</sub> KL[ q<sub>&phi;</sub>(&theta;) &Vert; g(&theta;)p(&theta;) ]
+  = argmin<sub>&phi;</sub> E<sub>q</sub>[ log( q<sub>&phi;</sub>(&theta;) <s class="gone">&middot; Z<sub>g</sub> Z<sub>gp</sub></s> / (e<sup>J(&theta;)/&alpha;</sup>p(&theta;)) ) ]
+  = argmin<sub>&phi;</sub> E<sub>q</sub>[ &minus;(1/&alpha;)J(&theta;) ] + KL[ q<sub>&phi;</sub>(&theta;) &Vert; p(&theta;) ]</div>
+      <div class="eq hero">L(&phi;) = <b class="hl">E<sub>q&phi;(&theta;)</sub>[ &minus;J(&theta;) ]</b> + <b class="h3">&alpha; &middot; KL[ q<sub>&phi;</sub>(&theta;) &Vert; p(&theta;) ]</b>
+         <b class="hl">get high return</b>       <b class="h3">stay spread out</b></div>
+      <div class="eq done">if p(&theta;) = U(&#8477;<sup>K</sup>) it is constant in &theta; and drops too:
+
+L(&phi;) = E<sub>q&phi;(&theta;)</sub>[ &minus;J(&theta;) ] &minus; <b class="h3">&alpha; &middot; H( q<sub>&phi;</sub>(&theta;) )</b>
+
+&ldquo;the <b>highest-entropy</b> distribution over parameters
+ that still achieves <b>high expected return</b>.&rdquo;</div>
+      <div class="note"><b>Same two terms as slide 1</b> &mdash; expected negative log-likelihood plus
+      KL to the prior. The only thing that changed in RL: <b>the expected return J(&theta;) plays the
+      role of the log-likelihood.</b></div>
+    </div>
+
+    <div class="card">
+      <h3>The return&ndash;spread trade-off, live</h3>
+      <canvas id="c7" width="640" height="300"></canvas>
+      <div class="ctl"><label>&alpha; (temp)</label><input type="range" id="s7a" min="0.05" max="3" step="0.01" value="0.60"><span class="val" id="v7a">0.60</span></div>
+      <div class="ctl"><label>&mu; of q</label><input type="range" id="s7mu" min="-3.5" max="3.5" step="0.05" value="0.00"><span class="val" id="v7mu">0.00</span></div>
+      <div class="ctl"><label>&sigma; of q</label><input type="range" id="s7sd" min="0.12" max="2.4" step="0.02" value="1.20"><span class="val" id="v7sd">1.20</span></div>
+      <div class="readout">
+        <div class="stat"><div class="k">E<sub>q</sub>[&minus;J]</div><div class="v" id="v7j">&mdash;</div></div>
+        <div class="stat"><div class="k">&minus;&alpha;H(q)</div><div class="v" id="v7h">&mdash;</div></div>
+        <div class="stat"><div class="k">objective L(&phi;)</div><div class="v" id="v7L">&mdash;</div></div>
+      </div>
+      <div class="steps"><button class="btn" id="b7opt">▶ minimize L(&phi;)</button><button class="btn" id="b7rst">reset</button></div>
+      <div class="note"><b>Play the two extremes.</b> &alpha;&nbsp;&rarr;&nbsp;0: q spikes on the best
+      peak &mdash; that's REINFORCE's collapse. &alpha; large: q flattens toward the prior and stops
+      chasing return at all. <b>&alpha; is the exploration dial</b>, and it replaces the &epsilon;
+      schedule you were told was hard to tune.</div>
+      <div class="eq">MC estimator (what you implement in the lab):
+
+ &minus;(1/m) &Sigma;<sub>j</sub> &nabla;<sub>&phi;</sub>J(&theta;<sub>j</sub>) &minus; &alpha;&nabla;<sub>&phi;</sub>H(q<sub>&phi;</sub>),   &theta;<sub>j</sub> ~ q<sub>&phi;</sub>(&theta;)
+
+<b class="hl">outer:</b> sample the weights &theta;<sub>j</sub>  &larr; the <b>Bayesian</b> part
+<b class="h3">inner:</b> roll out, form &Sigma;<sub>t</sub>&nabla;log&pi;&middot;Q&#770;  &larr; the <b>RL</b> part
+
+sample &theta; <b>once per trajectory</b>, not per timestep &mdash;
+J(&theta;) is the return of the policy that uses that &theta;
+for a <b>whole episode</b>.</div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <span class="t" id="ftitle"></span>
+  <span id="fnum"></span>
+  <span class="nav">
+    <button class="btn" id="prev">◀ prev</button>
+    <button class="btn" id="next">next ▶</button>
+  </span>
+</footer>
+
+<script>
+"use strict";
+/* ---------------- deck ---------------- */
+const TITLES = [
+  "Variational inference for posterior approximation",
+  "What is the return?",
+  "What is a policy?",
+  "What is a Q-value?",
+  "Q-learning ↔ MLE and MAP",
+  "Policy gradients",
+  "Variational policy gradient methods"
+];
+const secs = [...document.querySelectorAll("main section")];
+let cur = 0;
+const dots = document.getElementById("dots");
+TITLES.forEach((t,i)=>{
+  const b=document.createElement("button");
+  b.className="dot"; b.title=(i+1)+". "+t;
+  b.onclick=()=>go(i); dots.appendChild(b);
+});
+function go(i){
+  cur=Math.max(0,Math.min(secs.length-1,i));
+  secs.forEach((s,k)=>s.classList.toggle("on",k===cur));
+  [...dots.children].forEach((d,k)=>d.classList.toggle("on",k===cur));
+  document.getElementById("ftitle").textContent=TITLES[cur];
+  document.getElementById("fnum").textContent="slide "+(cur+1)+" / "+secs.length;
+  window.scrollTo(0,0);
+  drawAll();
+}
+document.getElementById("next").onclick=()=>go(cur+1);
+document.getElementById("prev").onclick=()=>go(cur-1);
+addEventListener("keydown",e=>{
+  if(e.target.tagName==="INPUT")return;
+  if(e.key==="ArrowRight"||e.key===" ")go(cur+1);
+  if(e.key==="ArrowLeft")go(cur-1);
+  if(/^[1-7]$/.test(e.key))go(+e.key-1);
+});
+document.getElementById("theme").onclick=()=>{
+  const r=document.documentElement;
+  const dark = r.dataset.theme ? r.dataset.theme==="dark"
+             : matchMedia("(prefers-color-scheme: dark)").matches;
+  r.dataset.theme = dark ? "light" : "dark";
+  drawAll();
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",drawAll);
+
+/* ---------------- canvas helpers ---------------- */
+function css(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
+function ctxOf(id){
+  const c=document.getElementById(id), dpr=window.devicePixelRatio||1;
+  const w=c.clientWidth||c.width, h=c.width? c.height*(w/c.width):c.height;
+  if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){
+    c.dataset.lw=w; c.dataset.lh=h;
+    c.width=Math.round(w*dpr); c.height=Math.round(h*dpr);
+  }
+  const g=c.getContext("2d");
+  g.setTransform(dpr,0,0,dpr,0,0);
+  g.clearRect(0,0,w,h);
+  return {g,w,h,c};
+}
+function axes(g,w,h,pad,xlab,ylab){
+  g.strokeStyle=css("--line"); g.lineWidth=1;
+  g.beginPath(); g.moveTo(pad.l,pad.t); g.lineTo(pad.l,h-pad.b); g.lineTo(w-pad.r,h-pad.b); g.stroke();
+  g.fillStyle=css("--muted"); g.font="11px ui-monospace,monospace";
+  if(xlab){g.textAlign="right"; g.fillText(xlab,w-pad.r,h-pad.b+26);}
+  if(ylab){g.textAlign="left"; g.fillText(ylab,pad.l-2,pad.t-8);}
+  g.textAlign="left";
+}
+function poly(g,pts,color,width,fill){
+  g.beginPath();
+  pts.forEach((p,i)=> i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));
+  if(fill){ g.lineTo(pts[pts.length-1][0],fill); g.lineTo(pts[0][0],fill); g.closePath();
+    g.fillStyle=color; g.globalAlpha=.16; g.fill(); g.globalAlpha=1; }
+  g.beginPath();
+  pts.forEach((p,i)=> i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));
+  g.strokeStyle=color; g.lineWidth=width||2; g.stroke();
+}
+const N=(x,m,s)=>Math.exp(-0.5*((x-m)/s)**2)/(s*Math.SQRT2*Math.sqrt(Math.PI));
+const fmt=(x,d=2)=>(Math.abs(x)<1e4? x.toFixed(d) : x.toExponential(1));
+
+/* ============ slide 1: VI ============ */
+const GRID=(()=>{const a=[];for(let x=-5;x<=5;x+=0.02)a.push(x);return a;})();
+const pTrue = x => 0.58*N(x,-2.0,0.45) + 0.42*N(x,2.1,0.55);
+function klqp(mu,sd){
+  let k=0, dx=0.02;
+  for(const x of GRID){
+    const q=N(x,mu,sd), p=Math.max(pTrue(x),1e-12);
+    if(q>1e-12) k += q*Math.log(q/p)*dx;
+  }
+  return k;
+}
+function draw1(){
+  const {g,w,h}=ctxOf("c1"); const pad={l:36,r:14,t:16,b:34};
+  const mu=+S("s1mu"), sd=+S("s1sd");
+  const ymax=Math.max(0.58, Math.min(N(mu,mu,sd)*1.06, 1.3));
+  const X=x=>pad.l+(x+5)/10*(w-pad.l-pad.r);
+  const Y=y=>h-pad.b-(y/ymax)*(h-pad.t-pad.b);
+  axes(g,w,h,pad,"θ","density");
+  poly(g,GRID.map(x=>[X(x),Y(pTrue(x))]),css("--amber"),2.4,h-pad.b);
+  poly(g,GRID.map(x=>[X(x),Y(N(x,mu,sd))]),css("--blue"),2.4,h-pad.b);
+  g.font="12px ui-monospace,monospace";
+  g.fillStyle=css("--amber"); g.fillText("p(θ|D)  (true, two modes)",pad.l+8,pad.t+14);
+  g.fillStyle=css("--blue");  g.fillText("qφ(θ) = N(μ,σ²)",pad.l+8,pad.t+30);
+  const kl=klqp(mu,sd);
+  T("v1kl",fmt(kl,3));
+  T("v1st", kl<0.62?"one mode locked":(kl<1.3?"mediocre":"poor"));
+  document.getElementById("v1st").style.color = kl<0.62?css("--green"):(kl<1.3?css("--amber"):css("--red"));
+}
+document.getElementById("b1opt").onclick=()=>{
+  let best=[+S("s1mu"),+S("s1sd")], bk=klqp(best[0],best[1]);
+  for(let mu=-3.5;mu<=3.5;mu+=0.05)for(let sd=0.25;sd<=2.5;sd+=0.05){
+    const k=klqp(mu,sd); if(k<bk){bk=k;best=[mu,sd];}
+  }
+  anim([["s1mu",best[0]],["s1sd",best[1]]],draw1);
+};
+document.getElementById("b1rst").onclick=()=>{setS("s1mu",2.6);setS("s1sd",1.6);draw1();};
+
+/* ============ slide 2: return ============ */
+let hoverT=-1;
+function draw2(){
+  const {g,w,h,c}=ctxOf("c2"); const pad={l:44,r:14,t:16,b:38};
+  const gam=+S("s2g"), T_=+S("s2T");
+  const bw=(w-pad.l-pad.r)/T_;
+  let R=0; const disc=[];
+  for(let t=0;t<T_;t++){const d=Math.pow(gam,t); disc.push(d); R+=d;}
+  const ymax=1.05;
+  axes(g,w,h,pad,"timestep t","γᵗ·r");
+  // reward-to-go highlight
+  if(hoverT>=0&&hoverT<T_){
+    g.fillStyle=css("--green"); g.globalAlpha=.13;
+    g.fillRect(pad.l+hoverT*bw,pad.t,(T_-hoverT)*bw,h-pad.t-pad.b); g.globalAlpha=1;
+  }
+  for(let t=0;t<T_;t++){
+    const bh=(disc[t]/ymax)*(h-pad.t-pad.b);
+    g.fillStyle = (hoverT>=0&&t>=hoverT)? css("--green") : css("--blue");
+    g.globalAlpha = (hoverT>=0&&t<hoverT)?.35:1;
+    g.fillRect(pad.l+t*bw+0.5,h-pad.b-bh,Math.max(bw-1.5,1),bh);
+    g.globalAlpha=1;
+  }
+  g.fillStyle=css("--muted"); g.font="11px ui-monospace,monospace";
+  g.fillText("0",pad.l,h-pad.b+16);
+  g.textAlign="right"; g.fillText(String(T_-1),w-pad.r,h-pad.b+16); g.textAlign="left";
+  T("v2R",fmt(R,2)); T("v2U",String(T_)); T("v2L",fmt(Math.pow(gam,T_-1),3));
+  if(hoverT>=0&&hoverT<T_){
+    let q=0; for(let t=hoverT;t<T_;t++) q+=Math.pow(gam,t-hoverT);
+    T("v2Q",fmt(q,2));
+  } else T("v2Q","—");
+  c.onmousemove=e=>{
+    const r=c.getBoundingClientRect();
+    const x=(e.clientX-r.left)*(c.clientWidth/r.width);
+    const t=Math.floor((x-pad.l)/bw);
+    hoverT=(t>=0&&t<T_)?t:-1; draw2();
+  };
+  c.onmouseleave=()=>{hoverT=-1;draw2();};
+}
+
+/* ============ slide 3: policy ============ */
+function draw3(){
+  const {g,w,h}=ctxOf("c3");
+  const a=+S("s3a"), om=+S("s3w"), x=+S("s3x");
+  // a plausible trained linear policy: push in the direction the pole is falling
+  const z = 3.2*a + 1.1*om + 0.25*x;
+  const pR = 1/(1+Math.exp(-4*z)), pL = 1-pR;
+  const H = -(pL*Math.log(pL+1e-12)+pR*Math.log(pR+1e-12));
+
+  // cart-pole drawing
+  const cx=w*0.27, base=h-52, L=76;
+  g.strokeStyle=css("--line"); g.lineWidth=2;
+  g.beginPath(); g.moveTo(w*0.06,base); g.lineTo(w*0.48,base); g.stroke();
+  const cartX=cx+x*26;
+  g.fillStyle=css("--muted"); g.fillRect(cartX-26,base-16,52,16);
+  g.strokeStyle=css("--amber"); g.lineWidth=5; g.lineCap="round";
+  g.beginPath(); g.moveTo(cartX,base-16);
+  g.lineTo(cartX+Math.sin(a)*L, base-16-Math.cos(a)*L); g.stroke();
+  g.fillStyle=css("--amber");
+  g.beginPath(); g.arc(cartX+Math.sin(a)*L, base-16-Math.cos(a)*L,6,0,7); g.fill();
+  g.fillStyle=css("--muted"); g.font="11px ui-monospace,monospace";
+  g.fillText("state s = [x, ẋ, θ, θ̇]",w*0.06,22);
+
+  // softmax bars
+  const bx=w*0.58, bw=w*0.34, by=52, bh=34;
+  [["left  a=0",pL,css("--blue")],["right a=1",pR,css("--green")]].forEach((row,i)=>{
+    const y=by+i*(bh+30);
+    g.fillStyle=css("--muted"); g.font="12px ui-monospace,monospace";
+    g.fillText(row[0],bx,y-7);
+    g.fillStyle=css("--line"); g.fillRect(bx,y,bw,bh);
+    g.fillStyle=row[2]; g.fillRect(bx,y,bw*row[1],bh);
+    g.fillStyle=css("--ink"); g.font="600 13px ui-monospace,monospace";
+    g.fillText(row[1].toFixed(3),bx+bw*row[1]+8,y+23);
+  });
+  g.fillStyle=css("--muted"); g.font="11px ui-monospace,monospace";
+  g.fillText("softmax output = π(a|s,θ)",bx,by-26);
+  T("v3l",pL.toFixed(3)); T("v3r",pR.toFixed(3)); T("v3h",H.toFixed(3));
+}
+
+/* ============ slide 4: Q -> policy ============ */
+function draw4(){
+  const {g,w,h}=ctxOf("c4"); const pad={l:52,r:16,t:34,b:34};
+  const eps=+S("s4e"), Q=[+S("s4q1"),+S("s4q2"),+S("s4q3")];
+  const best=Q.indexOf(Math.max(...Q));
+  const p=Q.map((_,i)=> (i===best?1-eps:0) + eps/Q.length);
+  const V=Q.reduce((s,q,i)=>s+q*p[i],0);
+  const H=-p.reduce((s,x)=>s+x*Math.log(x+1e-12),0);
+  const rowH=(h-pad.t-pad.b)/3, barW=(w-pad.l-pad.r)/2-16;
+  g.font="11px ui-monospace,monospace"; g.fillStyle=css("--muted");
+  g.fillText("Q(a,s)",pad.l,pad.t-12);
+  g.fillText("ε-greedy π(a|s)",pad.l+barW+32,pad.t-12);
+  Q.forEach((q,i)=>{
+    const y=pad.t+i*rowH+8, bh=rowH-20;
+    g.fillStyle=css("--muted"); g.font="12px ui-monospace,monospace";
+    g.fillText("a"+(i+1),pad.l-30,y+bh*0.72);
+    g.fillStyle=css("--line"); g.fillRect(pad.l,y,barW,bh);
+    g.fillStyle= i===best?css("--amber"):css("--muted");
+    g.fillRect(pad.l,y,barW*q/10,bh);
+    g.fillStyle=css("--ink"); g.font="600 12px ui-monospace,monospace";
+    g.fillText(q.toFixed(1),pad.l+barW*q/10+6,y+bh*0.72);
+
+    const x2=pad.l+barW+32;
+    g.fillStyle=css("--line"); g.fillRect(x2,y,barW,bh);
+    g.fillStyle= i===best?css("--green"):css("--blue");
+    g.fillRect(x2,y,barW*p[i],bh);
+    g.fillStyle=css("--ink");
+    g.fillText(p[i].toFixed(2),x2+barW*p[i]+6,y+bh*0.72);
+  });
+  T("v4v",V.toFixed(2)); T("v4h",H.toFixed(3));
+}
+
+/* ============ slide 5: MSE = NLL ============ */
+const LAD=[
+  ["argmin<sub>θ</sub>  (1/T) Σ<sub>t</sub> |Q<sub>target</sub> − Q(a<sub>t</sub>,s<sub>t</sub>,θ)|²\n\n= <b class=\"h3\">MLE</b>  (Gaussian likelihood, fixed σ²<sub>Q</sub>)",
+   "<div class='note'>The plain Q-learning loss. A <b>point estimate</b> of θ, no prior, no uncertainty.</div>"],
+  ["argmin<sub>θ</sub>  −log p(Q<sub>targets</sub>|S,A,θ) <b class=\"hl\">− log p(θ)</b>\n         MSE term        <b class=\"hl\">regularizer</b>\n\n= <b class=\"h3\">MAP</b>",
+   "<div class='note'>Gaussian prior → <b>L2 / weight decay</b>. Laplace prior → <b>L1</b>. <em>If you have ever added weight decay to a Q-network, you were doing MAP.</em> Still one point estimate.</div>"],
+  ["argmin<sub>φ</sub>  E<sub>qφ(θ)</sub>[ (1/T) Σ<sub>t</sub> |Q<sub>target</sub> − Q(a<sub>t</sub>,s<sub>t</sub>,θ)|² ]\n         + <b class=\"h3\">(2σ²<sub>Q</sub>/T) · KL[ q<sub>φ</sub>(θ) ‖ p(θ) ]</b>\n\n= <b class=\"h3\">variational inference</b>",
+   "<div class='note'>MSE <b>averaged over sampled weights</b>, plus a KL. The coefficient is not decoration: <b>T</b> in the denominator says <em>more transitions → prior matters less</em>; <b>σ²<sub>Q</sub></b> on top says <em>noisier targets → prior matters more</em>.</div>"]
+];
+function setLadder(i){
+  document.querySelectorAll(".rung").forEach(r=>r.classList.toggle("on",+r.dataset.r===i));
+  document.getElementById("ladeq").innerHTML=LAD[i][0];
+  document.getElementById("ladnote").innerHTML=LAD[i][1];
+}
+document.querySelectorAll(".rung").forEach(r=>r.onclick=()=>setLadder(+r.dataset.r));
+const QTARGET=5.0;
+function draw5(){
+  const {g,w,h}=ctxOf("c5"); const pad={l:40,r:14,t:16,b:34};
+  const pred=+S("s5p"), sQ=+S("s5s");
+  const X=x=>pad.l+(x+2)/12*(w-pad.l-pad.r);
+  const Ymax=0.62, Y=y=>h-pad.b-(y/Ymax)*(h-pad.t-pad.b);
+  axes(g,w,h,pad,"Q value","density");
+  const pts=[]; for(let x=-2;x<=10;x+=0.02) pts.push([X(x),Y(N(x,pred,sQ))]);
+  poly(g,pts,css("--blue"),2.2,h-pad.b);
+  // target
+  g.strokeStyle=css("--amber"); g.lineWidth=2; g.setLineDash([5,4]);
+  g.beginPath(); g.moveTo(X(QTARGET),pad.t); g.lineTo(X(QTARGET),h-pad.b); g.stroke();
+  g.setLineDash([]);
+  g.fillStyle=css("--amber"); g.font="12px ui-monospace,monospace";
+  g.fillText("Q_target = 5.0",X(QTARGET)+7,pad.t+14);
+  g.fillStyle=css("--blue"); g.fillText("N(Q_target ; Q(a,s,θ), σ²_Q)",pad.l+8,pad.t+14);
+  // error bracket
+  g.strokeStyle=css("--red"); g.lineWidth=2;
+  g.beginPath(); g.moveTo(X(pred),h-pad.b-6); g.lineTo(X(QTARGET),h-pad.b-6); g.stroke();
+  const err=(QTARGET-pred)**2;
+  const nll=err/(2*sQ*sQ)+0.5*Math.log(2*Math.PI*sQ*sQ);
+  T("v5e",err.toFixed(3)); T("v5n",nll.toFixed(3));
+}
+
+/* ============ slide 6: derivation + collapse ============ */
+let step6=0;
+function show6(){
+  document.querySelectorAll("#deriv .line, #pgfinal").forEach(el=>{
+    el.classList.toggle("on", +el.dataset.i<=step6);
+  });
+}
+document.getElementById("b6n").onclick=()=>{step6=Math.min(6,step6+1);show6();};
+document.getElementById("b6a").onclick=()=>{step6=6;show6();};
+document.getElementById("b6r").onclick=()=>{step6=0;show6();};
+function draw6(){
+  const {g,w,h}=ctxOf("c6"); const pad={l:44,r:16,t:28,b:34};
+  const t=+S("s6t");
+  // 4 actions; REINFORCE pushes mass onto the action that looked best
+  const logits=[0.9,0.35,0.1,-0.2].map((L,i)=> L + (i===0? 0.115*t : -0.035*t));
+  const m=Math.max(...logits), ex=logits.map(z=>Math.exp(z-m)), Z=ex.reduce((a,b)=>a+b);
+  const p=ex.map(e=>e/Z);
+  const H=-p.reduce((s,x)=>s+x*Math.log(x+1e-12),0);
+  const bw=(w-pad.l-pad.r)/4;
+  g.fillStyle=css("--muted"); g.font="11px ui-monospace,monospace";
+  g.fillText("π(a|s) after "+t+" REINFORCE updates",pad.l,pad.t-10);
+  p.forEach((v,i)=>{
+    const bh=v*(h-pad.t-pad.b);
+    g.fillStyle= i===0?css("--red"):css("--blue");
+    g.fillRect(pad.l+i*bw+8,h-pad.b-bh,bw-16,bh);
+    g.fillStyle=css("--muted"); g.font="11px ui-monospace,monospace";
+    g.textAlign="center";
+    g.fillText("a"+(i+1),pad.l+i*bw+bw/2,h-pad.b+16);
+    g.fillStyle=css("--ink"); g.font="600 12px ui-monospace,monospace";
+    g.fillText(v.toFixed(2),pad.l+i*bw+bw/2,h-pad.b-bh-6);
+    g.textAlign="left";
+  });
+  axes(g,w,h,pad,"","probability");
+  T("v6p",p[0].toFixed(3)); T("v6h",H.toFixed(3));
+  document.getElementById("v6h").style.color = H<0.35?css("--red"):css("--blue");
+}
+
+/* ============ slide 7: variational PG ============ */
+const Jfun = th => 3.0*Math.exp(-((th-1.35)**2)/0.9) + 2.15*Math.exp(-((th+1.6)**2)/0.55);
+function slide7stats(alpha,mu,sd){
+  let EJ=0,Z=0,dx=0.02;
+  for(const x of GRID){const q=N(x,mu,sd); EJ+=q*Jfun(x)*dx; Z+=q*dx;}
+  EJ/=Math.max(Z,1e-9);
+  const H=0.5*Math.log(2*Math.PI*Math.E*sd*sd);
+  return {EJ,H,L:-EJ-alpha*H};
+}
+function draw7(){
+  const {g,w,h}=ctxOf("c7"); const pad={l:38,r:14,t:16,b:34};
+  const alpha=+S("s7a"), mu=+S("s7mu"), sd=+S("s7sd");
+  const X=x=>pad.l+(x+5)/10*(w-pad.l-pad.r);
+  // g(theta) normalized
+  let Z=0; const gv=GRID.map(x=>{const v=Math.exp(Jfun(x)/alpha); Z+=v*0.02; return v;});
+  const gn=gv.map(v=>v/Z);
+  const ymax=Math.max(0.75, Math.max(...gn)*1.05, N(0,0,sd)*1.05);
+  const Y=y=>h-pad.b-(y/ymax)*(h-pad.t-pad.b);
+  axes(g,w,h,pad,"θ","density");
+  // J(theta) scaled for reference
+  poly(g,GRID.map(x=>[X(x),Y(Jfun(x)*ymax/3.6)]),css("--muted"),1.4);
+  poly(g,GRID.map((x,i)=>[X(x),Y(gn[i])]),css("--amber"),2.4,h-pad.b);
+  poly(g,GRID.map(x=>[X(x),Y(N(x,mu,sd))]),css("--blue"),2.4,h-pad.b);
+  g.font="12px ui-monospace,monospace";
+  g.fillStyle=css("--muted"); g.fillText("J(θ)  (return landscape, scaled)",pad.l+8,pad.t+14);
+  g.fillStyle=css("--amber"); g.fillText("g(θ) ∝ e^{J(θ)/α}",pad.l+8,pad.t+30);
+  g.fillStyle=css("--blue");  g.fillText("qφ(θ)",pad.l+8,pad.t+46);
+  const s=slide7stats(alpha,mu,sd);
+  T("v7j",(-s.EJ).toFixed(3)); T("v7h",(-alpha*s.H).toFixed(3)); T("v7L",s.L.toFixed(3));
+  document.getElementById("v7L").style.color=css("--green");
+}
+document.getElementById("b7opt").onclick=()=>{
+  const alpha=+S("s7a"); let best=[+S("s7mu"),+S("s7sd")], bl=slide7stats(alpha,best[0],best[1]).L;
+  for(let mu=-3.5;mu<=3.5;mu+=0.05)for(let sd=0.12;sd<=2.4;sd+=0.04){
+    const L=slide7stats(alpha,mu,sd).L; if(L<bl){bl=L;best=[mu,sd];}
+  }
+  anim([["s7mu",best[0]],["s7sd",best[1]]],draw7);
+};
+document.getElementById("b7rst").onclick=()=>{setS("s7a",0.6);setS("s7mu",0);setS("s7sd",1.2);draw7();};
+
+/* ---------------- plumbing ---------------- */
+function S(id){return document.getElementById(id).value;}
+function setS(id,v){const e=document.getElementById(id); e.value=v; sync(e);}
+function T(id,v){document.getElementById(id).textContent=v;}
+function anim(targets,after){
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches){
+    targets.forEach(([id,to])=>setS(id,to)); after(); return;
+  }
+  const from=targets.map(([id])=>+S(id));
+  let k=0; const steps=26;
+  const tick=()=>{
+    k++; const e=k/steps, u=e<.5?2*e*e:1-((-2*e+2)**2)/2;
+    targets.forEach(([id,to],i)=>setS(id, from[i]+(to-from[i])*u));
+    after(); if(k<steps) setTimeout(tick,16);
+  };
+  tick();
+}
+const DEC={s1mu:2,s1sd:2,s2g:3,s2T:0,s3a:3,s3w:2,s3x:2,s4e:2,s4q1:1,s4q2:1,s4q3:1,
+           s5p:2,s5s:2,s6t:0,s7a:2,s7mu:2,s7sd:2};
+function sync(el){
+  const out=document.getElementById("v"+el.id.slice(1));
+  if(out) out.textContent=(+el.value).toFixed(DEC[el.id]??2);
+}
+document.querySelectorAll("input[type=range]").forEach(el=>{
+  el.addEventListener("input",()=>{sync(el);drawAll();});
+  sync(el);
+});
+function drawAll(){
+  try{
+    if(cur===0)draw1(); if(cur===1)draw2(); if(cur===2)draw3();
+    if(cur===3)draw4(); if(cur===4)draw5(); if(cur===5)draw6(); if(cur===6)draw7();
+  }catch(e){console.error(e);}
+}
+addEventListener("resize",drawAll);
+setLadder(0); show6(); go(0);
+</script>
